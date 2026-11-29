@@ -13,6 +13,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import io.github.project_minigraf.minigraf.IncomingRef
+import io.github.project_minigraf.minigraf.IncomingRefBudget
+import io.github.project_minigraf.minigraf.IncomingRefs
+import io.github.project_minigraf.minigraf.MiniGrafWriteTransaction
 import io.github.project_minigraf.minigraf.MiniGrafAccumulator
 import io.github.project_minigraf.minigraf.MiniGrafAggregate
 import io.github.project_minigraf.minigraf.MiniGrafDb
@@ -197,5 +201,111 @@ class Contract {
         val db = MiniGrafDb.openInMemory()
         assertThrows(MiniGrafException::class.java) { db.execute("(query [:find") }
         db.close()
+    }
+
+    private val incomingTarget = "82958a33-8334-5ef8-ae38-de39ce3fab69"
+    private val incomingSource = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    private fun incomingLinks(tx: MiniGrafWriteTransaction): Set<IncomingRef> {
+        val result = tx.incomingRefs(incomingTarget.uppercase(), 2, 100)
+        return when (result) {
+            is IncomingRefs.Complete -> {
+                assertTrue(result.recordsExamined in 2L..100L)
+                result.links.toSet()
+            }
+            is IncomingRefs.Exhausted -> throw AssertionError("expected complete")
+        }
+    }
+
+    @Test
+    fun incomingRefsOutcomesAndReopen() {
+        val target = incomingTarget
+        val source = incomingSource
+        val expected = setOf(IncomingRef(source, ":edge"), IncomingRef(source, ":other"))
+        val setup = """(transact [[#uuid "$source" :edge #uuid "$target"]
+            [#uuid "$source" :other #uuid "$target"] [:alias :edge :target]])"""
+        MiniGrafDb.openInMemory().use { db ->
+            db.beginWrite().use { tx ->
+                val empty = tx.incomingRefs(target, 0, 0) as IncomingRefs.Complete
+                assertTrue(empty.links.isEmpty())
+                assertEquals(0L, empty.recordsExamined)
+                tx.execute(setup)
+                for ((maxLinks, maxRecords, budget) in listOf(
+                    Triple(1L, 100L, IncomingRefBudget.LINKS),
+                    Triple(2L, 1L, IncomingRefBudget.RECORDS),
+                    Triple(0L, 0L, IncomingRefBudget.RECORDS),
+                )) {
+                    when (val result = tx.incomingRefs(target, maxLinks, maxRecords)) {
+                        is IncomingRefs.Complete -> throw AssertionError("expected exhausted")
+                        is IncomingRefs.Exhausted -> {
+                            assertEquals(budget, result.budget)
+                            assertTrue(result.recordsExamined <= maxRecords)
+                        }
+                    }
+                }
+                assertEquals(expected, incomingLinks(tx))
+                // This maximum also fits Android's 32-bit ABIs.
+                assertEquals(expected, (tx.incomingRefs(target, 4_294_967_295L, 4_294_967_295L) as IncomingRefs.Complete).links.toSet())
+                for ((id, links, records) in listOf(
+                    Triple("invalid", 2L, 100L), Triple(target, -1L, 100L), Triple(target, 2L, -1L),
+                )) {
+                    val error = assertThrows(MiniGrafException.Api::class.java) { tx.incomingRefs(id, links, records) }
+                    assertTrue(error.msg.startsWith("[API-017]"))
+                }
+                assertEquals(expected, incomingLinks(tx))
+                tx.rollback()
+                val error = assertThrows(MiniGrafException.Api::class.java) { tx.incomingRefs("invalid", -1, -1) }
+                assertTrue(error.msg.startsWith("[API-018]"))
+            }
+            db.beginWrite().use { tx -> assertTrue((tx.incomingRefs(target, 0, 0) as IncomingRefs.Complete).links.isEmpty()) }
+        }
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val dir = File(cache, "incoming-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val path = File(dir, "incoming.graph").path
+            MiniGrafDb.open(path).use { db ->
+                db.beginWrite().use { tx ->
+                    tx.execute(setup)
+                    tx.commit()
+                    val error = assertThrows(MiniGrafException.Api::class.java) { tx.incomingRefs(target, 2, 100) }
+                    assertTrue(error.msg.startsWith("[API-018]"))
+                }
+            }
+            MiniGrafDb.open(path).use { db ->
+                db.beginWrite().use { tx ->
+                    assertEquals(expected, incomingLinks(tx))
+                    tx.execute("""(retract [[#uuid "$source" :edge #uuid "$target"]])""")
+                    assertEquals(setOf(IncomingRef(source, ":other")), incomingLinks(tx))
+                }
+                db.beginWrite().use { tx -> assertEquals(expected, incomingLinks(tx)) }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun incomingRefsReentryBeforeValidation() {
+        MiniGrafDb.openInMemory().use { db ->
+            db.execute("(transact [[:probe :n 1]])")
+            db.beginWrite().use { tx ->
+                val seen = mutableListOf<String>()
+                db.registerPredicate("incoming?", object : MiniGrafPredicate {
+                    override fun test(value: MiniGrafValue): Boolean {
+                        for ((target, links, records) in listOf(
+                            Triple(incomingTarget, 2L, 100L), Triple("invalid", -1L, -1L),
+                        )) {
+                            val error = assertThrows(MiniGrafException.Other::class.java) { tx.incomingRefs(target, links, records) }
+                            seen += error.msg.take(9)
+                        }
+                        return true
+                    }
+                })
+                tx.execute("(query [:find ?n :where [?e :n ?n] [(incoming? ?n)]])")
+                assertEquals(listOf("[INT-001]", "[INT-001]"), seen)
+                assertTrue((tx.incomingRefs(incomingTarget, 0, 0) as IncomingRefs.Complete).links.isEmpty())
+                tx.commit()
+            }
+        }
     }
 }
