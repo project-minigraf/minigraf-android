@@ -191,8 +191,8 @@ db.execute("(query [:find ?a (product ?a :over (:order-by ?a)) :where [?e :age ?
 
 A write transaction stages several `transact`, `retract` and `query` statements, with
 queries seeing what it staged, and then commits them as one transaction or rolls them
-back (minigraf#824). First in the release built on core v3.0.0 (core commit
-`32d71ce0`).
+back (minigraf#824). Available in the pinned, unreleased v3 core (commit
+`353bd58b`), which also provides incoming references.
 
 ```kotlin
 val db = MiniGrafDb.open("bank.graph")
@@ -216,19 +216,70 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
   `{"ok":true}`. A statement that fails stages nothing and leaves the transaction open.
   There are no cursors or prepared queries inside a transaction.
 - `tx.commit()` applies everything as one transaction; a commit that fails rolls back.
-  `tx.rollback()` discards it. Either way it is finished: `execute` and `commit` then
+  `tx.rollback()` discards it. Either way it is finished: `execute`, `incomingRefs` and `commit` then
   throw API-018, and `rollback` does nothing.
 - Commit is always explicit. `close()` (and `use { }`) frees the transaction
   and rolls it back unless it committed; after `close()` the object cannot be used. The
   garbage collector may never free an abandoned one, so do not rely on it.
 - An open transaction holds the database's write lock until it finishes, so end every
   transaction explicitly or through `use { }`. On the thread that began it, database
-  calls (`execute`, `query`, `prepare`, `factLog`, `checkpoint`, another `beginWrite`, prepared queries) fail with INT-001, and so do user functions its statements run. A user function that calls the transaction it runs in (`execute`, `commit`, `rollback`) gets INT-001 too. On
+  calls (`execute`, `query`, `prepare`, `factLog`, `checkpoint`, another `beginWrite`, prepared queries) fail with INT-001, and so do user functions its statements run. A user function that calls the transaction it runs in (`execute`, `incomingRefs`, `commit`, `rollback`) gets INT-001 too. On
   other threads, writes and begins wait until it ends; queries read the committed
   state. Use a transaction on the thread that began it: a thread that uses one it did
   not begin and then writes through the database waits on that transaction.
 - Rules registered inside a transaction stay registered after a rollback.
 - The transaction keeps its database open until it is closed.
+
+### Incoming references (v3)
+
+`tx.incomingRefs(target: String, maxLinks: Long, maxRecords: Long): IncomingRefs`
+uses the same Kotlin package, call and outcome branches as minigraf-java.
+
+```kotlin
+import io.github.project_minigraf.minigraf.*
+
+db.beginWrite().use { tx ->
+    when (val result = tx.incomingRefs("82958a33-8334-5ef8-ae38-de39ce3fab69", 100, 10_000)) {
+        is IncomingRefs.Complete -> {
+            val links = result.links.map { it.source to it.attribute }
+            val examined = result.recordsExamined
+            // Plan any deletes using the complete set, then stage and commit them.
+        }
+        is IncomingRefs.Exhausted -> {
+            val budget = result.budget // IncomingRefBudget.LINKS or .RECORDS
+            val examined = result.recordsExamined
+            // Retry with larger budgets or abandon the delete.
+        }
+    }
+}
+```
+
+The lookup reads the current write view, including earlier staged statements, and
+stages nothing. A complete result contains `IncomingRef` records with canonical
+lowercase UUID `source` strings and `attribute` strings; order is unspecified.
+Complete-empty is distinct from exhaustion, which has **no partial link list**.
+Require complete before deleting: run discovery before staging deletes, and retry
+with larger budgets or abandon on exhausted. **Exhaustion does not undo earlier
+staged writes**; an explicit commit still commits them.
+
+- Both budgets are mandatory exact caps, with no unlimited sentinel. The accepted
+  range is `0..=min(i64::MAX, usize::MAX)`: `2^63-1` on 64-bit targets and `2^32-1`
+  on 32-bit targets (including Android's 32-bit ABIs). Zero is a real limit;
+  `0, 0` completes empty only when no record needs inspection. Large budgets do
+  not allocate proportional memory up front.
+- The links budget caps distinct `(source, attribute)` pairs. The records budget
+  caps fact versions examined across all layers, including superseded versions,
+  retractions and lookahead. The returned record count never exceeds that budget;
+  checkpointing can change the count without changing the links.
+- Only stored scalar Ref values count. Keywords (even an alias of the target),
+  UUID-looking Strings, refs inside sets and rule-derived facts are excluded.
+  Valid time is ignored: future and expired assertions count. The newest assertion
+  or retraction decides whether a link is live.
+- Invalid UUIDs and negative or unrepresentable budgets give `API-017`. A finished
+  transaction gives `API-018` before argument validation. A callback reentering its
+  own transaction gives `INT-001` before locking or validation. Storage and decoding
+  errors remain errors. Complete, exhausted and `API-017` leave the transaction
+  open for further statements, retry, commit or rollback.
 
 ## Building from source
 
