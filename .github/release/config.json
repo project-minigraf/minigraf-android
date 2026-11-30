@@ -1,0 +1,5 @@
+{
+  "core_url": "https://github.com/project-minigraf/minigraf",
+  "package": "minigraf-android",
+  "platforms": ["api-24", "api-34"]
+}

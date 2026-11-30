@@ -1,0 +1,42 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+allprojects {
+    tasks.register('releaseRuntimeVersions') {
+        doLast {
+            configurations.debugRuntimeClasspath.incoming.resolutionResult.allComponents.each { component ->
+                def id = component.moduleVersion
+                if (id?.group == 'io.github.project-minigraf' && id.name == 'minigraf-android') {
+                    println "MINIGRAF_RESOLVED=${id.version}"
+                }
+                if (id?.group == 'net.java.dev.jna' && id.name == 'jna') {
+                    println "JNA_RESOLVED=${id.version}"
+                }
+            }
+        }
+    }
+    tasks.configureEach { task ->
+        if (task.class.name.startsWith('nmcp.NmcpPublishTask')) {
+            doFirst {
+                def evidence = System.getenv('TESTED_RELEASE_IDENTITY')
+                if (!evidence) throw new GradleException('Missing original tested release identity')
+                def expected = new JsonSlurper().parse(new File(evidence)).artifacts
+                def actual = [:]
+                new ZipFile(task.inputFile.get().asFile).withCloseable { zip ->
+                    zip.entries().each { entry ->
+                        if (!entry.directory && !['.asc', '.md5', '.sha1', '.sha256', '.sha512'].any { entry.name.endsWith(it) }) {
+                            def name = entry.name.tokenize('/').last()
+                            if (actual.containsKey(name)) throw new GradleException("Duplicate publication file: $name")
+                            actual[name] = MessageDigest.getInstance('SHA-256').digest(zip.getInputStream(entry).bytes).encodeHex().toString()
+                        }
+                    }
+                }
+                if (actual != expected) {
+                    def changed = (actual.keySet() + expected.keySet()).findAll { actual[it] != expected[it] }.sort()
+                    throw new GradleException("recovery-conflict: Central bundle differs from tested artifacts: $changed")
+                }
+            }
+        }
+    }
+}
