@@ -319,15 +319,17 @@ The package checks the selected source's namespace and all three ABIs. API 24 an
 Recover with `gh workflow run release.yml --ref main -f version=v3.0.0-alpha`
 (or the required 2.x tag). Do not delete or move the binding tag. A retry uses its
 original prepared commit and authenticated tested artifacts, even if the branch
-has advanced. Matching public Maven files or pending Central deployments are
+has advanced. A complete exact public Maven match skips Portal queries, rebuilds
+and uploads. For missing or partial publication, matching Central deployments are
 recognized without resubmission. Missing publication is rebuilt from the original
 native and Kotlin inputs; every unsigned AAR, POM and module byte must match,
 including the final signed upload bundle's unsigned files. A conflict or missing
 original evidence stops recovery. Every successful reconciliation ends with the
 exact-version Maven Central consumer, including when no upload was needed.
 Evidence is retained for 90 days; expiration or deletion prevents automatic
-recovery. Java and Android share the namespace; unindexed deployments are re-read
-up to 20 times, 15 seconds apart (plus request time). Only an identified different
+recovery. For missing or partial publication, the Portal lookup shares Java and
+Android's namespace; unindexed deployments are re-read up to 20 times, 15 seconds
+apart (plus request time). Only an identified different
 coordinate is ignored. An unresolved deployment, even if it disappears from later reads,
 fails closed with its ID after the bound; retry later after checking Central Portal. API errors fail
 immediately, never as absence. A user-managed `VALIDATED` deployment may still
@@ -335,7 +337,8 @@ need its original manual publish action.
 Same-tag runs are serialized; GitHub may replace an older pending run, which then
 needs redispatching.
 
-A matching `FAILED` deployment stops recovery with its ID before downloading files.
+When public files are missing or incomplete, a matching `FAILED` deployment stops
+recovery with its ID before downloading deployment files.
 Inspect that deployment's validation errors in Central Portal and preserve its
 files if requesting Sonatype support. Automation never drops it or resubmits it.
 An operator may remove only the confirmed failed, unpublished deployment after
