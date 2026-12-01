@@ -192,7 +192,7 @@ db.execute("(query [:find ?a (product ?a :over (:order-by ?a)) :where [?e :age ?
 A write transaction stages several `transact`, `retract` and `query` statements, with
 queries seeing what it staged, and then commits them as one transaction or rolls them
 back (minigraf#824). Available in the pinned, unreleased v3 core (commit
-`b6245cc2`), which also provides incoming references.
+`38b10383`), which also provides incoming references.
 
 ```kotlin
 val db = MiniGrafDb.open("bank.graph")
@@ -301,10 +301,63 @@ cd android && ./gradlew assembleRelease
 
 ## Cascade release
 
-This repo receives a `core-release` repository_dispatch from the minigraf monorepo
-cascade whenever a new version of the `minigraf` core crate is published. The release
-workflow pins the new version, builds JNI libraries for all Android ABIs, and
-publishes the AAR to Maven Central.
+After the branch move in core #937, the default branch's release workflow handles
+both source lines: a `v3.*` tag builds and fast-forwards `main`; a `v2.*` tag builds
+and fast-forwards `v2.x`. A missing branch or unsupported version fails without a
+fallback. Production runs must use the default branch's workflow definition.
+The core dispatch still supplies only `client_payload.version`, the full tag.
+
+Preparation replaces the core pin with the exact crates.io version, preserves its
+features, and verifies the locked graph before building. The README installation
+coordinate is stamped with the exact Maven version, including `3.0.0-alpha`.
+Coordinates remain `io.github.project-minigraf:minigraf-android`, with JNA 5.14.0
+as an AAR dependency. The alpha changes Kotlin imports from `uniffi.minigraf_ffi`
+to `io.github.project_minigraf.minigraf`; update imports when moving from 2.x.
+The package checks the selected source's namespace and all three ABIs. API 24 and
+34 consumers verify Gradle's resolved version and run that source line's contracts.
+
+Recover with `gh workflow run release.yml --ref main -f version=v3.0.0-alpha`
+(or the required 2.x tag). Do not delete or move the binding tag. A retry uses its
+original prepared commit and authenticated tested artifacts, even if the branch
+has advanced. A complete exact public Maven match skips Portal queries, rebuilds
+and uploads. For missing or partial publication, matching Central deployments are
+recognized without resubmission. Missing publication is rebuilt from the original
+native and Kotlin inputs; every unsigned AAR, POM and module byte must match,
+including the final signed upload bundle's unsigned files. A conflict or missing
+original evidence stops recovery. Every successful reconciliation ends with the
+exact-version Maven Central consumer, including when no upload was needed.
+Evidence is retained for 90 days; expiration or deletion prevents automatic
+recovery. For missing or partial publication, the Portal lookup shares Java and
+Android's namespace; unindexed deployments are re-read up to 20 times, 15 seconds
+apart (plus request time). Only an identified different
+coordinate is ignored. An unresolved deployment, even if it disappears from later reads,
+fails closed with its ID after the bound; retry later after checking Central Portal. API errors fail
+immediately, never as absence. A user-managed `VALIDATED` deployment may still
+need its original manual publish action.
+Same-tag runs are serialized; GitHub may replace an older pending run, which then
+needs redispatching.
+
+When public files are missing or incomplete, a matching `FAILED` deployment stops
+recovery with its ID before downloading deployment files.
+Inspect that deployment's validation errors in Central Portal and preserve its
+files if requesting Sonatype support. Automation never drops it or resubmits it.
+An operator may remove only the confirmed failed, unpublished deployment after
+resolving its cause, following [Sonatype's recovery guidance](https://central.sonatype.org/publish/publish-portal-api/#publish-or-drop-the-deployment),
+then retry the same tag using the retained tested artifacts. Never remove public
+artifacts or change the tested unsigned bytes to force recovery; a required byte
+change needs a separately tested release. An identified `FAILED` deployment for
+the other artifact is ignored.
+
+Before #937, rehearse the future default workflow with an explicit manual
+`rehearsal=true`, `version=v3.0.0-alpha`, `source_alias=v3`, and `candidate=<full core SHA>`.
+The 2.x row uses `version=v2.0.12`, `source_alias=main`, and no candidate. After
+the move, omit aliases. A rehearsal uses the same preparation, provenance,
+packaging and consumer steps, records the actual candidate crate version separately
+from the alpha label, and creates no public ref, tag, registry, release or issue
+changes. Prepared commits travel in run artifacts as Git bundles, so there are no
+throwaway refs to clean up. Its summary records workflow/source/prepared identities,
+dependency provenance, artifact digests and consumer results. Core #937 owns the
+post-move routing check; #929 owns the production publication.
 
 ## License
 
