@@ -253,8 +253,8 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
 ### Incoming references (v3)
 
 `tx.incomingRefs(target: String, maxLinks: Long, maxRecords: Long): IncomingRefs`
-uses the same Kotlin package, method, and `Complete` and `Exhausted` outcomes
-as minigraf-java.
+matches the API in minigraf-java: the package, method, and result types
+(`Complete` and `Exhausted`) are the same.
 
 ```kotlin
 import io.github.project_minigraf.minigraf.*
@@ -275,8 +275,8 @@ db.beginWrite().use { tx ->
 }
 ```
 
-The lookup reads the current write view, including earlier staged statements, and
-stages nothing. A complete result contains `IncomingRef` records with canonical
+The lookup sees earlier writes in this transaction without staging anything.
+A complete result contains `IncomingRef` records with canonical
 lowercase UUID `source` strings and `attribute` strings; order is unspecified.
 A `Complete` result can contain zero links. An `Exhausted` result has **no
 partial link list**. Look up references before staging deletes and require
