@@ -1,13 +1,21 @@
 # minigraf-android
 
-Android binding for [Minigraf](https://github.com/project-minigraf/minigraf) — zero-config,
-single-file, embedded bi-temporal graph database with Datalog queries.
+Use [Minigraf](https://github.com/project-minigraf/minigraf) in an Android app.
+Store data in an embedded, single-file graph database and query it with bi-temporal
+Datalog.
 
 ## Installation
 
+This guide uses the 3.x API. For a working 2.x dependency and imports, follow
+the [stable guide](https://github.com/project-minigraf/minigraf-android/blob/v2.x/README.md).
+
+Use the exact version in the snippet below once it is published in
+[Maven Central](https://central.sonatype.com/artifact/io.github.project-minigraf/minigraf-android).
+Until then, follow the stable guide.
+
 ```kotlin
 dependencies {
-    implementation("io.github.project-minigraf:minigraf-android:2.0.8")
+    implementation("io.github.project-minigraf:minigraf-android:3.0.0-alpha")
 }
 ```
 
@@ -23,9 +31,9 @@ val result = db.execute("""(transact [[:alice :name "Alice"]])""")
 println(result)  // {"transacted":<tx id>}
 ```
 
-From v3.0.0 the classes are in `io.github.project_minigraf.minigraf`, the same package as
-[minigraf-jvm](https://github.com/project-minigraf/minigraf-java). 2.x used `uniffi.minigraf_ffi`;
-upgrading means changing those imports.
+In 3.x, import classes from `io.github.project_minigraf.minigraf`, the same
+package as [minigraf-jvm](https://github.com/project-minigraf/minigraf-java).
+In 2.x, import from `uniffi.minigraf_ffi` instead.
 
 ## Open options, cursors, the fact log and the log writer
 
