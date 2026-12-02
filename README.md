@@ -1,7 +1,8 @@
 # minigraf-android
 
-Android binding for [Minigraf](https://github.com/project-minigraf/minigraf) — zero-config,
-single-file, embedded bi-temporal graph database with Datalog queries.
+Use [Minigraf](https://github.com/project-minigraf/minigraf) in an Android app.
+Store data in an embedded, single-file graph database and query it with bi-temporal
+Datalog.
 
 ## Installation
 
