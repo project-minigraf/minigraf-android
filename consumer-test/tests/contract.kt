@@ -1,5 +1,5 @@
-// The consumer contract every binding checks (spec §4): in memory, file-backed
-// across a reopen, and the error type for invalid Datalog.
+// API tests shared by all binding consumers (spec §4): in-memory and file-backed
+// databases, reopen, and the error type for invalid Datalog.
 package io.github.project_minigraf.consumer
 
 import androidx.test.ext.junit.runners.AndroidJUnit4

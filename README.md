@@ -44,10 +44,12 @@ cd android && ./gradlew assembleRelease
 
 ## Cascade release
 
-This repo receives a `core-release` repository_dispatch from the minigraf monorepo
-cascade whenever a new version of the `minigraf` core crate is published. The release
-workflow pins the new version, builds JNI libraries for all Android ABIs, and
-publishes the AAR to Maven Central.
+When core publishes a 2.x release, its cascade sends this repository the full
+tag in a `core-release` event. The workflow on `main` builds from `v2.x` for that
+tag, uses the exact core crate version and builds the three supported JNI
+libraries before publishing the AAR to Maven Central. See the [release guide on
+`main`](https://github.com/project-minigraf/minigraf-android/blob/main/README.md#cascade-release)
+for rehearsal and recovery instructions.
 
 ## License
 
