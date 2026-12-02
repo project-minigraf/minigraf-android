@@ -1,11 +1,11 @@
 # Android Device Farm harness and #858 qualification
 
-This unpublished harness runs the same 14 exact-result cases on physical Android
-and Android emulators. It changes no production binding API or dependency and
-makes no RSS claim. Emulator timings are **experimental qualification only**,
-never #839 release evidence or an activated nightly lane. No Bencher submission
-is performed. Actual matched physical/emulator collections and AC12 decisions
-remain necessary to complete mission #858 Part B.
+This unpublished harness checks exact results for the same 14 cases on Android
+physical devices and emulators. It changes no production API or dependency,
+does not report RSS, and submits no results to Bencher. Use emulator timings only for the #858
+qualification experiment, not for #839 release evidence or nightly benchmarks.
+To finish #858 Part B, collect matched runs on physical devices and emulators
+and apply the AC12 rules.
 
 ## Three modes
 
@@ -32,13 +32,13 @@ rustup target add aarch64-linux-android x86_64-linux-android
 bash bench/device-farm/build.sh /path/to/core-checkout FULL_40_CHARACTER_CORE_SHA
 ```
 
-`build.sh` requires the explicit pinned SHA, checks clean Git checkouts and core
-resolution, and builds both `arm64-v8a` and `x86_64` from the same sources. For
-archives without `.git`, supply `CORE_REVISION` and `BINDING_REVISION`; these
-are archive provenance assertions, not cryptographic verification of the
-archive's revision. Retain the source archives. The harness revision is the
-binding revision, augmented by a hash of the harness source tree and workflow.
-Use a fresh copy for each build; existing build output is refused.
+`build.sh` requires the full core commit SHA and clean Git checkouts. It
+checks Cargo's resolved core dependency and builds `arm64-v8a` and `x86_64`
+from the same sources. When building from archives without `.git`, keep the
+archives and supply `CORE_REVISION` and `BINDING_REVISION`. The script records
+these IDs but cannot verify that they match the archives. It identifies the
+harness by the binding revision and a hash of its source tree and workflow.
+Use a fresh copy for each build; the script rejects existing build output.
 
 The one universal Release application APK contains both ABIs; Pixel 7 loads
 arm64-v8a and the x86_64 emulator loads its own library. Use the application APK
@@ -46,9 +46,9 @@ under `build/outputs/apk/release/` and instrumentation APK under
 `build/outputs/apk/androidTest/release/`. `build/evidence/build.json` records
 core/binding/harness revisions, source/AAR/Cargo.lock/workflow hashes, separate
 native hashes by ABI, Release profile, source flag, Rust, JDK, Gradle, AGP, Kotlin
-and NDK versions. Packaging preserves native bytes; the build checks both the
-AAR and APK against those hashes. JNI libraries are extracted for runtime
-identity verification. This is source-build evidence, not Maven certification.
+and NDK versions. The build compares the JNI libraries in both the AAR and APK
+to the SHA-256 values for each ABI in `build.json`. The runtime test checks which extracted library Android loaded.
+These checks cover the source build, not the artifact published to Maven Central.
 Builds run only harness JVM tests, never timed instrumentation. Every Gradle
 invocation uses `--max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g`, sequentially.
 
@@ -57,10 +57,11 @@ invocation uses `--max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g`, sequentially.
 Every environment record has `platform`, `mode`, `variant`, `double_work` and a
 fresh UUID. Environment and runtime records both include Build fingerprint,
 hardware, product, model, supported ABIs, SDK and OS, `ro.kernel.qemu`,
-`ro.boot.qemu`, and the loaded ABI and native hash. The parser checks they agree. Classification requires corroborating evidence; unknown or
-contradictory identities fail. A loaded library is proved by `/proc/self/maps`,
-its extracted file's ELF machine supplies the **actually loaded ABI**, and the
-SHA-256 of those bytes must match that ABI's build-manifest entry. Unprovable
+`ro.boot.qemu`, and the loaded ABI and native hash. The platform classification requires the device properties, ABI and checksum
+to agree across the environment and runtime records. The parser rejects unknown
+or contradictory identities. The test finds the loaded library in
+`/proc/self/maps`. The library's ELF machine identifies its ABI, and the
+parser requires its SHA-256 to match the build manifest for that ABI. Unprovable
 mappings or hash mismatches fail; the device hash is never reused for x86_64.
 The #839 method refuses emulator identity with an explicit physical-only error.
 
@@ -112,8 +113,8 @@ Record device model/OS/build, thermal and power conditions where available,
 vendor instrumentation, session timestamps and any retries. Keep each runtime,
 model/OS and build configuration in a separate history. Shared Device Farm
 selection pins a model/OS, not necessarily a unique physical unit. Historical
-#839 acceptance and its recorded limitations remain unchanged; this new
-qualification harness implies no further release or maintainer sign-off.
+#839 acceptance and its recorded limitations still apply. These results do not
+approve a release or replace maintainer sign-off.
 
 ## Hosted workflow and acceleration
 
@@ -122,8 +123,9 @@ qualification harness implies no further release or maintainer sign-off.
 `bench/device-farm/qualification/run-config.json`. Dispatch inputs override the
 file; push uses its `core_ref` (full lowercase SHA), `schedule: "B1,V,B2"`, and
 boolean `collect`. **Default `collect: false` builds and runs correctness only.**
-The initial core pin comes from this binding snapshot's Cargo.toml; choose the
-matched study core pin and commit the configuration before collection.
+The initial core pin comes from this binding snapshot's Cargo.toml. Before
+collecting runs, commit the run configuration with the core SHA used by both
+the emulator and the physical device.
 
 The candidate is Google APIs **API 34 / Android 14, x86_64, pixel_7** on an
 x86_64 host, with two emulator CPUs and 2048 MB guest memory. SDK package
@@ -131,16 +133,17 @@ revisions are resolved and recorded before timing (`source.properties` for
 both emulator and image, plus full `emulator -version` output). They are held
 fixed throughout the collection and compared before every attempt. These
 resolved versions, runner image, host kernel, guest fingerprint and build
-manifest define the configuration; a later job resolving different versions
-needs a new configuration ID and qualification, never pooled data.
+manifest define the configuration. If a later job resolves different
+versions, give it a new configuration ID, qualify it separately, and do not
+combine its results with the earlier runs.
 
 The workflow enables KVM. The collector records `/dev/kvm` presence,
 `emulator -accel-check` output/status, guest properties, and **open `/dev/kvm`,
-KVM VM and vCPU descriptors in the running QEMU process**. Collection fails
-unless all evidence agrees on active KVM and x86_64 guest/host. This is an
-empirical active-VM check, not merely `-accel on` or availability. Translation
-is explicitly recorded as none for x86_64 on x86_64; other architectures are
-refused. If procfs permissions hide evidence, collection fails closed.
+KVM VM and vCPU descriptors in the running QEMU process**. The collector
+stops unless all checks agree on active KVM and x86_64 on both host and guest.
+Setting `-accel on` or finding that KVM is available is not enough. The
+collector records no translation for x86_64 on x86_64 and refuses other
+architectures. It also stops if procfs permissions prevent verification.
 
 One cold boot uses `-wipe-data -no-snapshot -accel on`, no snapshot restore/save.
 The same warm guest remains for smoke and all batches. This measures fresh
@@ -171,18 +174,17 @@ physical hardware, each attempt a fresh instrumentation/app process.
 
 **Verified locally:** these are distinct public JUnit test methods; the
 collector constructs AndroidJUnitRunner's `-e class CLASS#METHOD` selection;
-the synthetic parser checks exact case coverage, flags, ABI/hash, complete
-stream and caller-supplied provider success. The existing local #839 archive
+parser tests use synthetic streams to check case coverage, result flags,
+ABI and checksum, completeness, and the supplied provider exit status. The existing local #839 archive
 (`minigraf/docs/benchmarks/839-bindings/results.md`) records that iOS selection
 used top-level `test.filter`, and that `test.parameters.filter` failed to select.
 That iOS observation does **not** verify Android selection.
 
 **Assumed, not verified here:** Device Farm's current Android Instrumentation
 `ScheduleRun.test.filter` accepts/passes a single `CLASS#METHOD` filter (or the
-console's equivalent selection). No network/provider/API documentation was
-queried under this task's offline constraint. Confirm this exact syntax and
-selected-test count against Device Farm's current Instrumentation filter
-options before timing. A custom test specification may invoke the explicit
+console's equivalent selection). This was not verified against Device Farm.
+Check the current Android Instrumentation filter options and confirm that the
+syntax selects exactly one test before collecting timings. A custom test specification may invoke the explicit
 AndroidJUnitRunner class/method command while retaining provider installation
 and reporting steps, but that provider integration also needs verification.
 Never use `test.parameters.filter` as an assumed substitute. The #839 custom
@@ -210,23 +212,27 @@ python3 bench/device-farm/qualification/parse_samples.py raw.log \
   --set B1 --run-index 1 --attempt 1 --exit-code 0 --output run.json
 ```
 
-Use `--platform emulator` for hosted streams. `--exit-code 0` asserts actual
-provider/test success **including teardown**; never infer it from samples or
-an adb transport exit alone. Parse exactly one JSONL file OR one logcat export,
+Use `--platform emulator` for hosted streams. Pass the actual provider or
+test exit status, including teardown. Do not pass `--exit-code 0` based only
+on samples or a successful adb transport exit. Parse exactly one JSONL file OR one logcat export,
 not their concatenation. Invalid/mixed/truncated/duplicated streams invalidate
 all fourteen cases and retain reasons and any parsed partial samples.
 
 `run.json.cases[CASE]` is the SCHEMA.md per-run entry: `run_index`, `attempt`,
 `valid`, `reason`, `value_ns` (median of ten original means), `sample_means_ns`.
 Append every attempt to the matching configuration's `cases[CASE].sets[SET]`
-in the canonical raw-samples envelope, retaining all original logs. The
+in the raw-samples format defined in SCHEMA.md, and keep all original logs. The
 configuration uses `platform: android`, `kind: physical` or `simulated`, and
 its build uses the **executed ABI hash** for B1/B2/V. Flatten public runtime
 pins to nonempty string values as SCHEMA.md requires; include the host/KVM/
-image evidence from `runtime.json` alongside instrumentation identity. Review
-immutable provenance before merging attempts. This converter does not decide
-qualification, change pre-registered thresholds, or activate nightly lanes.
+image evidence from `runtime.json` alongside instrumentation identity.
+Before combining attempts, verify their recorded build revisions and checksums,
+instrumentation identity and platform details. For emulator attempts, also
+check emulator and system-image versions, the runner image, host kernel, guest
+fingerprint and KVM evidence. The
+converter does not decide qualification, change the pre-registered thresholds,
+or turn on nightly benchmarks.
 
-These representative cases leave other options/errors, broader FactLog shapes,
-scaling and memory bounds unmeasured. The binding has no
+These cases do not cover other options or errors, broader FactLog shapes,
+scaling, or memory bounds. The binding has no
 `transaction_chunk_facts` option. Historical #839 sign-offs are unchanged.
