@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Consumer test: an app that depends on minigraf-android only through its Maven
-# coordinates runs the README quick start and the consumer contract as
-# instrumented tests on the connected emulator or device.
+# The test app gets minigraf-android only by Maven group, artifact and version.
+# Run the README example and shared API tests with instrumentation on the
+# connected emulator or device.
 #
 #   run.sh local <m2-dir> <version>   from built artifacts (the dist-aar layout)
 #   run.sh registry <version>         from Maven Central, once it has <version>
