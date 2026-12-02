@@ -1178,8 +1178,10 @@ impl MiniGrafWriteTransaction {
         IncomingRefs::from_core(tx.incoming_refs(target, limits)?)
     }
 
-    /// Commit every staged change as one transaction. A commit that fails
-    /// rolls the transaction back; either way it is finished.
+    /// Commit the staged changes as one transaction. An error does not mean
+    /// that the changes were rolled back: checkpointing and WAL cleanup can
+    /// fail after the changes are applied. Once this method takes the
+    /// transaction, it finishes it even on error.
     pub fn commit(&self) -> Result<(), MiniGrafError> {
         self.refuse_own_statement()?;
         let tx = lock(&self.inner)?.take().ok_or_else(finished)?;
