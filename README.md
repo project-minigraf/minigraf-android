@@ -315,41 +315,49 @@ cd android && ./gradlew assembleRelease
 
 ## Cascade release
 
-After the branch move in core #937, the default branch's release workflow handles
-both source lines: a `v3.*` tag builds and fast-forwards `main`; a `v2.*` tag builds
-and fast-forwards `v2.x`. A missing branch or unsupported version fails without a
-fallback. Production runs must use the default branch's workflow definition.
-The core dispatch still supplies only `client_payload.version`, the full tag.
+Run the default branch's release workflow for production. It builds and
+fast-forwards `main` for a `v3.*` tag and `v2.x` for a `v2.*` tag. A missing branch
+or unsupported version stops the run; it does not try another branch. The core
+dispatch sends the full tag in `client_payload.version` and no other input.
 
-Preparation replaces the core pin with the exact crates.io version, preserves its
-features, and verifies the locked graph before building. The README installation
-coordinate is stamped with the exact Maven version, including `3.0.0-alpha`.
-Coordinates remain `io.github.project-minigraf:minigraf-android`, with JNA 5.14.0
-as an AAR dependency. The alpha changes Kotlin imports from `uniffi.minigraf_ffi`
-to `io.github.project_minigraf.minigraf`; update imports when moving from 2.x.
-The package checks the selected source's namespace and all three ABIs. API 24 and
-34 consumers verify Gradle's resolved version and run that source line's contracts.
+The workflow uses the exact crates.io version of the core dependency. It keeps
+the enabled features and checks the resolved dependencies against `Cargo.lock`.
+It updates the README's Maven version, including `3.0.0-alpha`. The package is
+`io.github.project-minigraf:minigraf-android`, with JNA 5.14.0 as an AAR
+dependency. When moving from 2.x to the alpha, change Kotlin imports from
+`uniffi.minigraf_ffi` to `io.github.project_minigraf.minigraf`. The package
+checks the namespace for the selected branch and all three ABIs. The consumer
+tests on Android API 24 and 34 verify the version Gradle resolved and run that
+branch's API tests.
 
-Recover with `gh workflow run release.yml --ref main -f version=v3.0.0-alpha`
-(or the required 2.x tag). Do not delete or move the binding tag. A retry uses its
-original prepared commit and authenticated tested artifacts, even if the branch
-has advanced. A complete exact public Maven match skips Portal queries, rebuilds
-and uploads. For missing or partial publication, matching Central deployments are
-recognized without resubmission. Missing publication is rebuilt from the original
-native and Kotlin inputs; every unsigned AAR, POM and module byte must match,
-including the final signed upload bundle's unsigned files. A conflict or missing
-original evidence stops recovery. Every successful reconciliation ends with the
-exact-version Maven Central consumer, including when no upload was needed.
-Evidence is retained for 90 days; expiration or deletion prevents automatic
-recovery. For missing or partial publication, the Portal lookup shares Java and
-Android's namespace; unindexed deployments are re-read up to 20 times, 15 seconds
-apart (plus request time). Only an identified different
-coordinate is ignored. An unresolved deployment, even if it disappears from later reads,
-fails closed with its ID after the bound; retry later after checking Central Portal. API errors fail
-immediately, never as absence. A user-managed `VALIDATED` deployment may still
-need its original manual publish action.
-Same-tag runs are serialized; GitHub may replace an older pending run, which then
-needs redispatching.
+To recover, run `gh workflow run release.yml --ref main -f version=v3.0.0-alpha`
+(or use the required 2.x tag). Do not delete or move the binding tag. A retry
+uses its original prepared commit and authenticated tested artifacts, even if the
+branch has moved.
+
+- If all expected Maven files are public and each SHA-256 matches the tested
+  copy, the workflow skips Portal queries, rebuilding and uploading.
+- If publication is missing or incomplete, it checks Central Portal for an
+  existing matching deployment rather than submitting it again. If some files
+  are public but no matching deployment can be recovered, the workflow stops.
+  If no files are public and no matching deployment exists, it rebuilds from
+  the original native and Kotlin inputs.
+  Every unsigned AAR, POM and module file must match the tested copies, including
+  the unsigned files inside the final signed upload bundle.
+- A conflict or missing original evidence stops recovery. Evidence is retained
+  for 90 days. If it expires or is deleted, automatic recovery cannot continue.
+  Every successful recovery installs and tests the exact version
+  from Maven Central, even if no upload was needed.
+- Java and Android share a Portal namespace. If the artifact for a deployment
+  is not yet known, the workflow checks up to 20 times, 15 seconds apart plus
+  request time. It ignores a deployment only after identifying a different
+  coordinate. If a deployment stays unidentified or disappears before it can
+  be identified, the workflow stops and prints its ID. Check Central Portal
+  before retrying. API errors stop the workflow immediately; they do not mean
+  a deployment is missing.
+- A user-managed `VALIDATED` deployment may still need its original manual
+  publish action. Runs for the same tag are serialized. If GitHub replaces a
+  queued run, dispatch the replaced run again.
 
 When public files are missing or incomplete, a matching `FAILED` deployment stops
 recovery with its ID before downloading deployment files.
@@ -362,16 +370,20 @@ artifacts or change the tested unsigned bytes to force recovery; a required byte
 change needs a separately tested release. An identified `FAILED` deployment for
 the other artifact is ignored.
 
-Before #937, rehearse the future default workflow with an explicit manual
-`rehearsal=true`, `version=v3.0.0-alpha`, `source_alias=v3`, and `candidate=<full core SHA>`.
-The 2.x row uses `version=v2.0.12`, `source_alias=main`, and no candidate. After
-the move, omit aliases. A rehearsal uses the same preparation, provenance,
-packaging and consumer steps, records the actual candidate crate version separately
-from the alpha label, and creates no public ref, tag, registry, release or issue
-changes. Prepared commits travel in run artifacts as Git bundles, so there are no
-throwaway refs to clean up. Its summary records workflow/source/prepared identities,
-dependency provenance, artifact digests and consumer results. Core #937 owns the
-post-move routing check; #929 owns the production publication.
+To rehearse the current default workflow, set `rehearsal=true` and omit
+`source_alias`. For 3.x, use `version=v3.0.0-alpha` and
+`candidate=<full core SHA>`. For 2.x, use `version=v2.0.12` and no candidate.
+Before the move in #937, those runs used `source_alias=v3` and
+`source_alias=main`, respectively.
+
+A rehearsal runs the same preparation, checks of source and artifacts,
+packaging and consumer tests. It reports the candidate's actual crate version
+separately from the alpha label. It does not change public refs, tags, registry
+entries, releases or issues. The workflow saves the prepared commit in a Git
+bundle rather than pushing a temporary ref. The summary lists the workflow,
+source and prepared commits, the dependency's source, checksums and consumer
+results. Core #937 tracks post-move routing checks, and #929 tracks production
+publication.
 
 ## License
 
