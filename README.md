@@ -223,9 +223,17 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
 - `tx.execute(datalog)` returns what `db.execute` returns; a staged write returns
   `{"ok":true}`. A statement that fails stages nothing and leaves the transaction open.
   There are no cursors or prepared queries inside a transaction.
-- `tx.commit()` applies everything as one transaction; a commit that fails rolls back.
-  `tx.rollback()` discards it. Either way it is finished: `execute`, `incomingRefs` and `commit` then
-  throw API-018, and `rollback` does nothing.
+- `tx.commit()` applies the staged changes as one transaction. An error can
+  occur after the changes are applied: automatic checkpointing can fail, or
+  WAL cleanup can fail after a large transaction commits. If the database
+  rejects writes with STG-046 after a failed checkpoint, reopen it first.
+  Check whether the changes were applied and retry only if they were not.
+  Once the binding takes the transaction for commit, the transaction is
+  finished even if commit returns an error. A call refused from inside its own
+  statement callback does not reach that point.
+  `tx.rollback()` discards staged changes in an open transaction; it does not
+  undo an applied commit. Once the transaction is finished, `execute`,
+  `incomingRefs` and `commit` throw API-018, and `rollback` does nothing.
 - Commit is always explicit. `close()` (and `use { }`) frees the transaction
   and rolls it back unless it committed; after `close()` the object cannot be used. The
   garbage collector may never free an abandoned one, so do not rely on it.
