@@ -65,19 +65,19 @@ MiniGrafLogWriter.create(newPath, OpenOptions()).use { out ->
 }   // closing without finish() abandons the build and leaves no file
 ```
 
-UniFFI objects are `AutoCloseable`: `close()` (or `use`) frees the native object. The
-shim's own close methods are named `release()` (cursor, fact log) and `abandon()` (log
-writer) here, because `close()` is taken. A record's value is a `MiniGrafValue`
+UniFFI objects are `AutoCloseable`: `close()` (or `use`) frees the native object.
+The binding also provides explicit close methods: `release()` for cursors and
+fact logs, and `abandon()` for log writers. A record's value is a `MiniGrafValue`
 (`Text`, `Int64`, `Float64`, `Bool`, `Ref`, `Keyword`, `Null`); a `validTo` of
 `Long.MAX_VALUE` means forever. `walCheckpointThreshold = Long.MAX_VALUE` turns off automatic
 checkpoints and the checkpoint on close. Error messages start with their code, such as `[API-015]`.
 
-`OpenOptions(queryMemoryLimit = bytes)` caps the bytes one query may hold, counted per
-entry by the operators that keep state (join build sides, negation and `or` tables,
-distinct sets, aggregate groups, window rows, rule-derived facts). A query that would hold
-more throws `MiniGrafException.Query` with QRY-012 and frees what it held. The default, and
-`Long.MAX_VALUE`, is no limit. Rows a cursor returns are not counted, so read a large
-answer with `query()`.
+`OpenOptions(queryMemoryLimit = bytes)` limits the bytes one query may hold in join build
+sides, negation and `or` tables, distinct sets, aggregate groups, window rows, and
+rule-derived facts. These operators count memory per entry. A query that exceeds
+the limit frees its temporary state and throws `MiniGrafException.Query` with
+QRY-012. The default and `Long.MAX_VALUE` mean no limit. Cursor output rows do
+not count, so use `query()` to read a large answer.
 
 Query text may override some settings with keywords such as `:max-derived-facts 1000`.
 `OpenOptions(allowOverrides = ...)` lists the `Overridable` keywords it may use
@@ -127,12 +127,12 @@ element, or a `List`, throws `IllegalArgumentException`. Set values come back as
 arrays from `execute` and as `MiniGrafValue.Set` in fact records.
 
 Errors are `MiniGrafException.Parse`, `.Query`, `.Storage`, `.Api` (a bad argument, a
-closed object, a bind mistake) or `.Other`.
+closed object, an invalid query binding) or `.Other`.
 
 `withMaxDerivedFacts(n)`, `withQueryMemoryLimit(bytes)` and `withMaxIterations(n)` each
 return a new prepared query with that limit; the one they are called on is unchanged.
-They are application code, so `allowOverrides` does not apply to them, and an allowed
-keyword in the query text still overrides them. `Long.MAX_VALUE` means no limit and a
+`allowOverrides` does not restrict these setters. A permitted override in the
+query text still takes precedence. `Long.MAX_VALUE` means no limit and a
 negative value is `[API-017]`. A derived query keeps its database open, as any prepared
 query does.
 
@@ -192,8 +192,8 @@ db.execute("(query [:find ?a (product ?a :over (:order-by ?a)) :where [?e :age ?
   callbacks short: a query on the main thread blocks it for as long as they run.
 - **Cost.** Each call crosses the FFI once: one JNA call per value.
 - **Re-entry.** A callback may query the same database, open a cursor or register another
-  function. Inside a write transaction, the calls the core refuses there still return
-  `INT-001`.
+  function. Inside a write transaction, the restrictions in [Write transactions](#write-transactions)
+  still apply and the listed calls return `INT-001`.
 
 ## Write transactions
 
@@ -216,10 +216,10 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
 }
 ```
 
-- `db.beginWrite()` uses the database's options; `db.beginWrite(options)` takes `TxOptions(synchronous = ..., chunkFacts = ...)`. An option left
-  `null` is the database's: `synchronous` (`SyncMode.FULL` / `NORMAL`) is this commit's
-  WAL sync, `chunkFacts` the facts staged before a file database writes the transaction
-  in chunks (negative is API-017). Read-only databases throw API-014.
+- `db.beginWrite()` uses the database's options; `db.beginWrite(options)` takes `TxOptions(synchronous = ..., chunkFacts = ...)`. A `null` option uses the database default.
+  `synchronous` (`SyncMode.FULL` / `NORMAL`) controls how this transaction syncs
+  the WAL. `chunkFacts` sets how many facts a file-backed transaction stages
+  before writing in chunks. A negative value throws API-017. Read-only databases throw API-014.
 - `tx.execute(datalog)` returns what `db.execute` returns; a staged write returns
   `{"ok":true}`. A statement that fails stages nothing and leaves the transaction open.
   There are no cursors or prepared queries inside a transaction.
@@ -231,17 +231,22 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
   garbage collector may never free an abandoned one, so do not rely on it.
 - An open transaction holds the database's write lock until it finishes, so end every
   transaction explicitly or through `use { }`. On the thread that began it, database
-  calls (`execute`, `query`, `prepare`, `factLog`, `checkpoint`, another `beginWrite`, prepared queries) fail with INT-001, and so do user functions its statements run. A user function that calls the transaction it runs in (`execute`, `incomingRefs`, `commit`, `rollback`) gets INT-001 too. On
-  other threads, writes and begins wait until it ends; queries read the committed
-  state. Use a transaction on the thread that began it: a thread that uses one it did
-  not begin and then writes through the database waits on that transaction.
+  calls (`execute`, `query`, `prepare`, `factLog`, `checkpoint`, another `beginWrite`, prepared queries) fail with INT-001, and so do user functions its statements run.
+  A callback that calls its own transaction's `execute`, `incomingRefs`, `commit`,
+  or `rollback` also gets INT-001.
+
+  On other threads, writes and attempts to begin a transaction wait until the
+  open transaction ends. Queries still read committed data. Use the transaction on
+  the thread that began it: if another thread uses that handle then writes
+  directly to the database, its write waits on the same transaction.
 - Rules registered inside a transaction stay registered after a rollback.
 - The transaction keeps its database open until it is closed.
 
 ### Incoming references (v3)
 
 `tx.incomingRefs(target: String, maxLinks: Long, maxRecords: Long): IncomingRefs`
-uses the same Kotlin package, call and outcome branches as minigraf-java.
+uses the same Kotlin package, method, and `Complete` and `Exhausted` outcomes
+as minigraf-java.
 
 ```kotlin
 import io.github.project_minigraf.minigraf.*
@@ -265,15 +270,16 @@ db.beginWrite().use { tx ->
 The lookup reads the current write view, including earlier staged statements, and
 stages nothing. A complete result contains `IncomingRef` records with canonical
 lowercase UUID `source` strings and `attribute` strings; order is unspecified.
-Complete-empty is distinct from exhaustion, which has **no partial link list**.
-Require complete before deleting: run discovery before staging deletes, and retry
-with larger budgets or abandon on exhausted. **Exhaustion does not undo earlier
-staged writes**; an explicit commit still commits them.
+A `Complete` result can contain zero links. An `Exhausted` result has **no
+partial link list**. Look up references before staging deletes and require
+`Complete` before deleting. On `Exhausted`, retry with higher budgets or abandon the deletion.
+**Earlier writes stay staged and can still be committed.**
 
-- Both budgets are mandatory exact caps, with no unlimited sentinel. The accepted
+- Both budgets are required. Each is an exact cap, with no unlimited value. The accepted
   range is `0..=min(i64::MAX, usize::MAX)`: `2^63-1` on 64-bit targets and `2^32-1`
-  on 32-bit targets (including Android's 32-bit ABIs). Zero is a real limit;
-  `0, 0` completes empty only when no record needs inspection. Large budgets do
+  on 32-bit targets (including Android's 32-bit ABIs). A zero budget allows no links or examined records, depending on which budget
+  is zero. With both at zero, the lookup returns `Complete` with zero links
+  only if no records need inspection. Large budgets do
   not allocate proportional memory up front.
 - The links budget caps distinct `(source, attribute)` pairs. The records budget
   caps fact versions examined across all layers, including superseded versions,
@@ -284,10 +290,10 @@ staged writes**; an explicit commit still commits them.
   Valid time is ignored: future and expired assertions count. The newest assertion
   or retraction decides whether a link is live.
 - Invalid UUIDs and negative or unrepresentable budgets give `API-017`. A finished
-  transaction gives `API-018` before argument validation. A callback reentering its
-  own transaction gives `INT-001` before locking or validation. Storage and decoding
-  errors remain errors. Complete, exhausted and `API-017` leave the transaction
-  open for further statements, retry, commit or rollback.
+  transaction gives `API-018` before argument validation. A callback that calls its own transaction gets `INT-001` before locking or
+  argument validation. Storage and decoding failures remain errors. A
+  `Complete` result, an `Exhausted` result, or invalid arguments (`API-017`)
+  leave the transaction open for more statements, retry, commit, or rollback.
 
 ## Building from source
 
