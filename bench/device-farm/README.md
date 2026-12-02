@@ -233,6 +233,6 @@ fingerprint and KVM evidence. The
 converter does not decide qualification, change the pre-registered thresholds,
 or turn on nightly benchmarks.
 
-These cases do not cover other options or errors, broader FactLog shapes,
-scaling, or memory bounds. The binding has no
+These cases do not test other FactLog filters or result formats, other
+options or errors, scaling, or memory bounds. The binding has no
 `transaction_chunk_facts` option. Historical #839 sign-offs are unchanged.
