@@ -1,6 +1,6 @@
 package io.github.project_minigraf.minigraf
 
-import java.nio.file.Files
+import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 
 @RunWith(AndroidJUnit4::class)
 class UpdateTest {
@@ -26,7 +27,8 @@ class UpdateTest {
 
     @Test
     fun updatesCommitReopenRollbackAndScopeExit() {
-        val dir = Files.createTempDirectory("minigraf-updates").toFile()
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val dir = File(cache, "updates-${System.nanoTime()}").apply { mkdirs() }
         val path = dir.resolve("update.graph").path
         try {
             MiniGrafDb.open(path).use { db ->
