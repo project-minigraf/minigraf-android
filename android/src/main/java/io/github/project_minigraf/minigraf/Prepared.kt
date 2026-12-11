@@ -48,3 +48,7 @@ fun MiniGrafPreparedQuery.execute(vararg bindings: Pair<String, Any?>): String =
 /** Runs the query with [bindings] and returns a cursor over its rows. */
 fun MiniGrafPreparedQuery.query(vararg bindings: Pair<String, Any?>): MiniGrafCursor =
     query(bindValues(bindings.toMap()))
+
+/** Runs a query or bounded update with [bindings] (slot names without `$`). */
+fun MiniGrafWriteTransaction.executeWith(datalog: String, vararg bindings: Pair<String, Any?>): String =
+    executeWith(datalog, bindValues(bindings.toMap()))
