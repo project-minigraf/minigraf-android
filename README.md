@@ -199,8 +199,8 @@ db.execute("(query [:find ?a (product ?a :over (:order-by ?a)) :where [?e :age ?
 
 A write transaction stages several `transact`, `retract` and `query` statements, with
 queries seeing what it staged, and then commits them as one transaction or rolls them
-back (minigraf#824). Available in the pinned, unreleased v3 core (commit
-`38b10383`), which also provides incoming references.
+back (minigraf#824).
+First in `3.0.0-alpha`, which also provides incoming references.
 
 ```kotlin
 val db = MiniGrafDb.open("bank.graph")
@@ -233,7 +233,7 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
   statement callback does not reach that point.
   `tx.rollback()` discards staged changes in an open transaction; it does not
   undo an applied commit. Once the transaction is finished, `execute`,
-  `incomingRefs` and `commit` throw API-018, and `rollback` does nothing.
+  `executeWith`, `incomingRefs`, `commit` and `commitWithVersion` throw API-018, and `rollback` does nothing.
 - Commit is always explicit. `close()` (and `use { }`) frees the transaction
   and rolls it back unless it committed; after `close()` the object cannot be used. The
   garbage collector may never free an abandoned one, so do not rely on it.
@@ -241,7 +241,7 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
   transaction explicitly or through `use { }`. On the thread that began it, database
   calls (`execute`, `query`, `prepare`, `factLog`, `checkpoint`, another `beginWrite`, prepared queries) fail with INT-001, and so do user functions its statements run.
   A callback that calls its own transaction's `execute`, `incomingRefs`, `commit`,
-  or `rollback` also gets INT-001.
+  `commitWithVersion` or `rollback` also gets INT-001.
 
   On other threads, writes and attempts to begin a transaction wait until the
   open transaction ends. Queries still read committed data. Use the transaction on
@@ -249,6 +249,33 @@ db.beginWrite(TxOptions(chunkFacts = 10_000)).use { tx ->
   directly to the database, its write waits on the same transaction.
 - Rules registered inside a transaction stay registered after a rollback.
 - The transaction keeps its database open until it is closed.
+
+### Read and commit versions
+
+To tell whether a read included a write, compare two transaction numbers from the same
+open database (minigraf#1031, first in the next 3.0.0-line release):
+
+```kotlin
+val version = db.beginWrite().use { tx ->
+    tx.execute("(transact [[:alice :balance 90]])")
+    tx.commitWithVersion() // a ULong, or null if there was nothing to record
+}
+
+db.query("(query [:find ?b :where [:alice :balance ?b]])").use { cursor ->
+    if (version != null && cursor.snapshotVersion() >= version) {
+        // The history this query reads includes the commit, even if a filter hides its facts.
+    }
+}
+```
+
+- `cursor.snapshotVersion()` returns the newest transaction number recorded in the
+  history the cursor reads, or 0 for an empty history. It also works after the last row.
+  After `release()` it throws API-018; after `close()` (or `use { }`) the object cannot be used.
+- A failed lookup can be retried while rows remain. If the lookup made at the end of the
+  rows fails, `snapshotVersion()` throws that error from then on; the rows are not affected.
+- An error from `commitWithVersion()` gives no number, even if reads already show the facts.
+- Do not compare numbers across a reopen, between files or after the 64-bit counter runs
+  out, or take one as proof of durability. See [comparison limits](https://github.com/project-minigraf/minigraf/blob/main/docs/DURABILITY.md#read-and-commit-versions).
 
 ### Incoming references (v3)
 
